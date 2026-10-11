@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -9,7 +7,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_PORT:-25432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -33,7 +31,7 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       PORT: 3000
-      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-budgetblade}
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@budget_blade_postgres:5432/${POSTGRES_DB:-budgetblade}
       AUTH_BASE_URL: ${AUTH_BASE_URL}
       AUTH_TOKEN_URL: ${AUTH_TOKEN_URL}
       AUTH_USERINFO_URL: ${AUTH_USERINFO_URL}
@@ -45,7 +43,7 @@ services:
       AUTH_USERINFO_CACHE_TTL_MS: ${AUTH_USERINFO_CACHE_TTL_MS:-30000}
       NODE_TLS_REJECT_UNAUTHORIZED: 0
     ports:
-      - "3000:3000"
+      - "3100:3000"
     volumes:
       - ./backend:/app
       - /app/node_modules
@@ -57,6 +55,7 @@ services:
       retries: 5
     networks:
       - budget_blade_network
+      - coolify
 
   frontend:
     image: node:22-alpine
@@ -66,7 +65,7 @@ services:
       - backend
     environment:
       NODE_ENV: ${NODE_ENV:-production}
-      VITE_API_URL: http://localhost:3000
+      VITE_API_URL: https://api-budget.daemon-lab.duckdns.org
     ports:
       - "5173:3000"
     volumes:
@@ -75,6 +74,7 @@ services:
     command: sh -c "npm install && npm run build && npm start"
     networks:
       - budget_blade_network
+      - coolify
 
 volumes:
   postgres_data:
@@ -82,3 +82,6 @@ volumes:
 networks:
   budget_blade_network:
     driver: bridge
+  coolify:
+    external: true
+    name: coolify
