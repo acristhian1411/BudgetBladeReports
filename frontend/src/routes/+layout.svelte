@@ -5,6 +5,13 @@
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
   import { getCurrentUser } from "$lib/api";
+  export let data;
+
+  // Publish the runtime API base before anything can issue a request.
+  // `api.js` reads it lazily on each call, so the order is not critical.
+  if (typeof window !== "undefined") {
+    window.__API_BASE__ = data?.apiBase ?? "";
+  }
 
   let showMobileMenu = false;
   let updateAvailable = false;
