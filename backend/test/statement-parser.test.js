@@ -129,6 +129,53 @@ test('detectMapping treats a single debit column as a signed amount column', () 
   ]);
 });
 
+// Cooperative savings statement: a bank that names the movement date column
+// "Fecha movim.", so the generic /MOVIM/ description pattern must not claim it.
+const COOP_GRID = [
+  [
+    'Fecha modulo', 'Fecha movim.', 'Suc.', 'Hora mov.', 'Nro. mov.', 'Cajero',
+    'Descripcion', 'Tarjeta', 'Debito', 'Credito', 'SALDO',
+  ],
+  [
+    '05/10/2026', '05/10/2026', '10', '14:03', 'C 206091401', '900059',
+    'CREDITO TRANSFERENCIA SIPAP OPER=10360073', '', '', '400.000', '416.185',
+  ],
+  [
+    '05/10/2026', '05/10/2026', '10', '14:04', 'C 206091458', '900059',
+    'DEBITO CUENTA AHORRO/CU24HS OPER=179121986784223', '', '85.000', '', '331.185',
+  ],
+];
+
+test('detectMapping prefers the movement date and a strong description label', () => {
+  const mapping = detectMapping(COOP_GRID);
+  assert.deepEqual(mapping, {
+    header_row: 0,
+    // "Fecha movim." is the date the movement happened on.
+    date: { column: 1, format: 'DD/MM/YYYY' },
+    // "Descripcion", not "Fecha movim.".
+    description: { columns: [6] },
+    amount: { mode: 'split', egreso: 8, ingreso: 9 },
+  });
+});
+
+test('applyMapping reads the cooperative statement description and amounts', () => {
+  const rows = applyMapping(COOP_GRID, detectMapping(COOP_GRID));
+  assert.deepEqual(rows, [
+    {
+      date: '2026-10-05',
+      description: 'CREDITO TRANSFERENCIA SIPAP OPER=10360073',
+      amount: 400000,
+      type: 'ingreso',
+    },
+    {
+      date: '2026-10-05',
+      description: 'DEBITO CUENTA AHORRO/CU24HS OPER=179121986784223',
+      amount: 85000,
+      type: 'egreso',
+    },
+  ]);
+});
+
 // Minimal single-page PDF with positioned text (mimics a fixed-column table).
 function makePdf(rows) {
   let stream = '';

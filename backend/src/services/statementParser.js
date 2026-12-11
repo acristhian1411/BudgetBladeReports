@@ -331,6 +331,11 @@ const H = {
   saldo: /SALDO|BALANCE/,
 };
 
+// Strong description labels. They are unambiguous, unlike the generic
+// "MOVIM" family: some banks name the *date* column "Fecha movim.", and
+// matching it as a description would import a date as the description.
+const H_DESC_STRONG = /DESCRI|CONCEPTO|DETALLE|GLOSA|NARRATIV|OBSERVACION/;
+
 // Bank headers are accented and often uppercase ("DÉBITOS", "DESCRIPCIÓN"), so
 // strip diacritics before matching; otherwise "DÉBITOS" never matches /DEBITO/.
 const normalizeHeader = (cell) =>
@@ -402,6 +407,37 @@ const detectByContent = (grid) => {
   return mapping;
 };
 
+/**
+ * Picks the date column. When several columns are dates ("Fecha modulo" and
+ * "Fecha movim."), prefer the one whose label mentions the movement
+ * ("movim."), which is the date the transaction actually happened on.
+ */
+const pickDateColumn = (headers) => {
+  const dateIndexes = headers
+    .map((c, i) => (matches(c, H.date) ? i : -1))
+    .filter((i) => i !== -1);
+  if (dateIndexes.length <= 1) return dateIndexes[0] ?? -1;
+
+  const movement = dateIndexes.find((i) => /MOVIM/.test(normalizeHeader(headers[i])));
+  return movement ?? dateIndexes[0];
+};
+
+/**
+ * Picks the description column. A strong label wins over a generic one, and a
+ * column that is already a date is never used as the description (some banks
+ * label a date column "Fecha movim.").
+ */
+const pickDescriptionColumn = (headers) => {
+  const isDate = (c) => matches(c, H.date);
+  const candidates = headers
+    .map((c, i) => (matches(c, H.desc) && !isDate(c) ? i : -1))
+    .filter((i) => i !== -1);
+  if (candidates.length === 0) return -1;
+
+  const strong = candidates.find((i) => matches(headers[i], H_DESC_STRONG));
+  return strong ?? candidates[0];
+};
+
 /** Returns a best-effort mapping proposal for a grid (or null). */
 export function detectMapping(grid) {
   if (!grid.length) return null;
@@ -409,8 +445,8 @@ export function detectMapping(grid) {
   if (headerRow === -1) return detectByContent(grid);
 
   const headers = grid[headerRow];
-  const dateCol = firstIndex(headers, H.date);
-  const descCol = firstIndex(headers, H.desc);
+  const dateCol = pickDateColumn(headers);
+  const descCol = pickDescriptionColumn(headers);
   const egresoCol = firstIndex(headers, H.egreso);
   const ingresoCol = firstIndex(headers, H.ingreso);
   const amountCol = firstIndex(headers, H.amount);

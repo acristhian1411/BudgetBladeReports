@@ -110,6 +110,59 @@ describe('ColumnMapping', () => {
 		]);
 	});
 
+	it('previews a cooperative statement, showing the description and not a date', () => {
+		// The bank names the movement date column "Fecha movim.", which used to
+		// be picked as the description.
+		const coopColumns = [
+			{ index: 0, header: 'Fecha modulo' },
+			{ index: 1, header: 'Fecha movim.' },
+			{ index: 2, header: 'Suc.' },
+			{ index: 3, header: 'Hora mov.' },
+			{ index: 4, header: 'Nro. mov.' },
+			{ index: 5, header: 'Cajero' },
+			{ index: 6, header: 'Descripcion' },
+			{ index: 7, header: 'Tarjeta' },
+			{ index: 8, header: 'Debito' },
+			{ index: 9, header: 'Credito' },
+			{ index: 10, header: 'SALDO' },
+		];
+		const coopPreview = [
+			[
+				'05/10/2026', '05/10/2026', '10', '14:03', 'C 206091401', '900059',
+				'CREDITO TRANSFERENCIA SIPAP OPER=10360073', '', '', '400.000', '416.185',
+			],
+			[
+				'05/10/2026', '05/10/2026', '10', '14:04', 'C 206091458', '900059',
+				'DEBITO CUENTA AHORRO/CU24HS OPER=179121986784223', '', '85.000', '', '331.185',
+			],
+		];
+		const coopDetected = {
+			header_row: 0,
+			date: { column: 1, format: 'DD/MM/YYYY' },
+			description: { columns: [6] },
+			amount: { mode: 'split', egreso: 8, ingreso: 9 },
+		};
+
+		const { container } = render(ColumnMapping, {
+			props: { columns: coopColumns, preview: coopPreview, detected: coopDetected },
+		});
+
+		expect(previewRows(container)).toEqual([
+			[
+				'2026-10-05',
+				'CREDITO TRANSFERENCIA SIPAP OPER=10360073',
+				'400.000',
+				'Ingreso',
+			],
+			[
+				'2026-10-05',
+				'DEBITO CUENTA AHORRO/CU24HS OPER=179121986784223',
+				'85.000',
+				'Egreso',
+			],
+		]);
+	});
+
 	it('dispatches a split mapping when both amount columns are selected', async () => {
 		const onMap = vi.fn();
 		const { container, component } = render(ColumnMapping, {
