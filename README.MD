@@ -49,18 +49,45 @@ Esta aplicación web es el complemento de escritorio de [BudgetBlade](https://gi
 - Docker y Docker Compose
 - Una instancia del servidor de autenticación Laravel (configurable)
 
+### Comandos con `make`
+
+Hay un `Makefile` con los atajos de uso frecuente. `make help` los lista todos.
+
+```bash
+make help        # lista los comandos disponibles
+make env         # crea .env a partir de .env.example
+make dev         # levanta el stack de desarrollo (hot reload, Ctrl+C para salir)
+make dev-start   # lo mismo, pero en segundo plano
+make dev-logs    # logs del stack de desarrollo
+make dev-down    # detiene el stack (conserva los datos)
+
+make prod        # build + start del stack de producción
+make prod-logs   # logs de producción
+make prod-down   # detiene el stack de producción
+
+make test        # corre los tests del backend y del frontend
+make lint        # linter del backend
+make backup      # backup SQL de la base de producción (backups/)
+make restore FILE=backups/backup-....sql.gz
+make psql        # consola SQL contra la base de producción
+make seed        # carga datos de demo (borra los datos de negocio del usuario demo)
+make clean       # elimina imágenes sin usar (no toca los datos)
+```
+
 ### Desarrollo
 
 1. Copia el archivo de entorno y configura las variables:
 
    ```bash
    cp .env.example .env
+   # o: make env
    ```
 
 2. Levanta el stack completo:
 
    ```bash
    docker compose up --build
+   # o: make dev
    ```
 
 3. Accede a la aplicación:
@@ -85,6 +112,35 @@ En navegadores compatibles, instala BudgetBlade Reports desde el menú del naveg
 La PWA cachea recursos estáticos de la aplicación, pero no páginas ni respuestas de la API. Consultar o modificar información financiera requiere conexión; no se guardan datos financieros para uso sin conexión.
 
 ### Producción
+
+Hay un stack de producción en `docker-compose.prod.yml`: builds las imágenes
+multi-stage, corre como usuario sin privilegios, publica la API y la base de
+datos sólo en `127.0.0.1`, y deja el TLS a cargo del proxy inverso (Traefik,
+nginx, etc.) en el host.
+
+```bash
+cp .env.example .env      # completá las variables obligatorias
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+El proxy de `/api` **vive dentro del frontend**: `frontend/src/hooks.server.js`
+reenvía cada request `/api/*` al backend por la red interna de Docker. El
+navegador siempre habla con un solo origen, así que no hace falta CORS ni
+reglas de path en el proxy inverso.
+
+Después configurá el proxy inverso siguiendo los pasos de
+**`deploy/README.md`**, que incluye configuración de Traefik, verificación,
+backups y actualizaciones.
+
+La URL de la API se resuelve **en tiempo de ejecución** (`PUBLIC_API_URL`), así
+que la misma imagen sirve para distintos dominios sin recompilar. Si la API
+queda en otro origen, definí `PUBLIC_API_URL`; si no, queda en `/api` (mismo
+origen detrás del proxy, sin CORS).
+
+> `ORIGIN` es obligatoria en producción: sin ella SvelteKit asume
+> `https://<host>` y el chequeo CSRF rechaza los uploads de statements.
+
+Para publicar las imágenes en un registry en lugar de construirlas localmente:
 
 ```bash
 docker build -t your-registry/budgetblade-backend:latest ./backend
