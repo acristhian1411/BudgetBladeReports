@@ -1,0 +1,125 @@
+# Production stack. The reverse proxy (Traefik, nginx, ...) lives on the host
+# and forwards to the containers over loopback only:
+#
+#   /*  ->  frontend (127.0.0.1:3000)
+#
+# The frontend proxies /api/* to the backend itself, over the internal Docker
+# network (see frontend/src/hooks.server.js), so the browser always talks to a
+# single origin and no CORS is needed.
+#
+# Neither the API nor the database is reachable from the internet: both are
+# bound to 127.0.0.1 (or kept on the internal network).
+#
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+name: budgetblade
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-budgetblade}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    expose:
+      - "5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-budgetblade}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - internal
+
+  backend:
+    build:
+      context: ./backend
+    # Traefik resolves the upstream by container name; keep it stable so the
+    # router config does not depend on the compose project name.
+    container_name: budget_blade_backend
+    restart: unless-stopped
+    # Lets the backend reach the auth server when it runs on the host.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      - "auth.test:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-budgetblade}
+      AUTH_BASE_URL: ${AUTH_BASE_URL:?set AUTH_BASE_URL in .env}
+      AUTH_TOKEN_URL: ${AUTH_TOKEN_URL:?set AUTH_TOKEN_URL in .env}
+      AUTH_USERINFO_URL: ${AUTH_USERINFO_URL:?set AUTH_USERINFO_URL in .env}
+      AUTH_CLIENT_ID: ${AUTH_CLIENT_ID:?set AUTH_CLIENT_ID in .env}
+      AUTH_CLIENT_SECRET: ${AUTH_CLIENT_SECRET:?set AUTH_CLIENT_SECRET in .env}
+      AUTH_SCOPE: ${AUTH_SCOPE:-}
+      AUTH_SYNC_READ_SCOPE: ${AUTH_SYNC_READ_SCOPE:-}
+      AUTH_SYNC_WRITE_SCOPE: ${AUTH_SYNC_WRITE_SCOPE:-}
+      AUTH_USERINFO_CACHE_TTL_MS: ${AUTH_USERINFO_CACHE_TTL_MS:-30000}
+      # Trust the mkcert root CA so the auth server's development certificate
+      # verifies normally. Keeps TLS verification enabled.
+      NODE_EXTRA_CA_CERTS: /usr/local/share/ca-certificates/mkcert-rootCA.pem
+    # The auth server uses an mkcert certificate signed by a local CA. Mounting
+    # the CA keeps TLS verification enabled (unlike NODE_TLS_REJECT_UNAUTHORIZED=0).
+    volumes:
+      - ${MKCERT_ROOT_CA:-~/.local/share/mkcert/rootCA.pem}:/usr/local/share/ca-certificates/mkcert-rootCA.pem:ro
+    # Bound to loopback so the host's proxy can reach it, without exposing the
+    # API to the internet.
+    ports:
+      - "127.0.0.1:${BACKEND_PROXY_PORT:-3001}:3000"
+    networks:
+      - internal
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Leave empty: the API origin is read at runtime from PUBLIC_API_URL.
+        VITE_API_URL: ${VITE_API_URL:-}
+    # Traefik resolves the upstream by container name; keep it stable so the
+    # router config does not depend on the compose project name.
+    container_name: budget_blade_frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOST: 0.0.0.0
+      # Backend the SvelteKit server proxies /api/* to. Both containers share
+      # the internal network, so the service name resolves as a hostname.
+      API_ORIGIN: http://backend:3000
+      # Set only when the API is served from a different origin than the app.
+      # The default (empty) keeps the API on the same origin behind the proxy.
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-}
+      # adapter-node needs this to build absolute URLs behind the proxy.
+      # Without it SvelteKit assumes "https://<host>", which breaks the CSRF
+      # check on multipart form posts (bank statement uploads).
+      ORIGIN: ${ORIGIN:-}
+      # Read the scheme from the proxy's forwarded-protocol header instead of
+      # assuming https.
+      PROTOCOL_HEADER: ${PROTOCOL_HEADER:-x-forwarded-proto}
+      # Trust the proxy's client IP header.
+      ADDRESS_HEADER: ${ADDRESS_HEADER:-x-real-ip}
+      # Max request body SvelteKit accepts (default 512 KB). Bank statement
+      # uploads go up to 60 MB, so raise it above that.
+      BODY_SIZE_LIMIT: ${BODY_SIZE_LIMIT:-67108864}
+    # Bound to loopback: only the host's proxy can reach it.
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+    networks:
+      - internal
+
+volumes:
+  postgres_data:
+
+networks:
+  internal:
+    driver: bridge
