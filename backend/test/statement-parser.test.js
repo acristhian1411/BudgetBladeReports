@@ -88,6 +88,47 @@ test('applyMapping supports split debit/credit columns', () => {
   ]);
 });
 
+// Accented, uppercase bank headers (as printed by most bank PDFs).
+const ACCENTED_GRID = [
+  ['FECHA', 'SALDO RESUMEN', 'DESCRIPCIÓN ANTERIOR', 'REFERENCIA', 'DÉBITOS', 'CRÉDITOS', 'SALDO 4,010,455'],
+  ['02/11/26', 'Compra Negocio', 'LA SIRENITA', '5827386050', '481,800', '', '3,528,655'],
+  ['02/11/26', 'Compra Negocio', 'KEILA SRL-TERMINAL', '5827441346', '118,000', '', '3,410,655'],
+  ['03/11/26', 'Transf. SPI VICTOR', 'FRANCISCO OJEDA', 'FRA 31102639600064996517', '', '25.000', '3,400,655'],
+];
+
+test('detectMapping matches accented uppercase headers', () => {
+  const mapping = detectMapping(ACCENTED_GRID);
+  assert.deepEqual(mapping, {
+    header_row: 0,
+    date: { column: 0, format: 'DD/MM/YYYY' },
+    description: { columns: [2] },
+    amount: { mode: 'split', egreso: 4, ingreso: 5 },
+  });
+});
+
+test('applyMapping splits accented debit/credit columns into ingresos and egresos', () => {
+  const rows = applyMapping(ACCENTED_GRID, detectMapping(ACCENTED_GRID));
+  assert.deepEqual(rows, [
+    { date: '2026-11-02', description: 'LA SIRENITA', amount: 481800, type: 'egreso' },
+    { date: '2026-11-02', description: 'KEILA SRL-TERMINAL', amount: 118000, type: 'egreso' },
+    { date: '2026-11-03', description: 'FRANCISCO OJEDA', amount: 25000, type: 'ingreso' },
+  ]);
+});
+
+test('detectMapping treats a single debit column as a signed amount column', () => {
+  const grid = [
+    ['FECHA', 'DESCRIPCIÓN', 'DÉBITOS'],
+    ['02/11/26', 'Compra Negocio', '-481.800'],
+    ['03/11/26', 'Transf. SPI', '10.000'],
+  ];
+  const mapping = detectMapping(grid);
+  assert.deepEqual(mapping.amount, { mode: 'signed', column: 2 });
+  assert.deepEqual(applyMapping(grid, mapping), [
+    { date: '2026-11-02', description: 'Compra Negocio', amount: 481800, type: 'egreso' },
+    { date: '2026-11-03', description: 'Transf. SPI', amount: 10000, type: 'ingreso' },
+  ]);
+});
+
 // Minimal single-page PDF with positioned text (mimics a fixed-column table).
 function makePdf(rows) {
   let stream = '';

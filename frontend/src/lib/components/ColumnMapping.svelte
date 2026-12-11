@@ -1,5 +1,6 @@
 <script>
   import { createEventDispatcher } from "svelte";
+  import { parseAmount, parseDate, formatAmount } from "$lib/statementParser";
 
   export let columns = []; // [{ index, header }]
   export let preview = []; // string[][]
@@ -20,8 +21,14 @@
   let roles = [];
   let saveTemplate = true;
   let error = "";
+  let initialized = false;
 
-  $: if (columns.length && roles.length === 0) initRoles(columns, detected);
+  // Re-run only when a new column set arrives: `roles.length === 0` was not a
+  // reliable guard once the user had already touched a select.
+  $: if (columns.length && !initialized) {
+    initRoles(columns, detected);
+    initialized = true;
+  }
 
   function initRoles(cols, mapping) {
     const next = cols.map(() => "ignore");
@@ -59,6 +66,10 @@
       mapping.amount = { mode: "signed", column: signedCol };
     } else if (egresoCol !== -1 && ingresoCol !== -1) {
       mapping.amount = { mode: "split", egreso: egresoCol, ingreso: ingresoCol };
+    } else if (egresoCol !== -1 || ingresoCol !== -1) {
+      // Only one side is mapped: treat it as a signed column, where negative
+      // amounts are the egresos (same convention as the backend).
+      mapping.amount = { mode: "signed", column: egresoCol !== -1 ? egresoCol : ingresoCol };
     } else {
       error = "Elegí una columna de Monto (con signo, o Egresos + Ingresos)";
       return null;
@@ -80,25 +91,35 @@
   $: egresoCol = roles.indexOf("amount_egreso");
   $: ingresoCol = roles.indexOf("amount_ingreso");
 
+  // Mirror of the backend's `applyMapping`, so the preview shows exactly the
+  // values that will be imported.
   $: previewRows = preview.map((row) => {
-    const date = dateCol >= 0 ? row[dateCol] : "";
+    const date = dateCol >= 0 ? parseDate(row[dateCol]) ?? "" : "";
     const desc = descCols.map((c) => row[c]).filter(Boolean).join(" ");
-    let amount = "";
+    let amount = null;
     let type = "";
     if (signedCol >= 0) {
-      amount = row[signedCol] ?? "";
-      type = /^-|\(.*\)$/.test(amount.trim()) ? "Egreso" : "Ingreso";
+      const value = parseAmount(row[signedCol]);
+      if (value != null) {
+        amount = value;
+        type = value < 0 ? "Egreso" : "Ingreso";
+      }
     } else {
-      if (egresoCol >= 0 && row[egresoCol]) {
-        amount = row[egresoCol];
+      const egreso = egresoCol >= 0 ? parseAmount(row[egresoCol]) : null;
+      const ingreso = ingresoCol >= 0 ? parseAmount(row[ingresoCol]) : null;
+      if (egreso != null && Math.abs(egreso) > 0) {
+        amount = egreso;
         type = "Egreso";
-      } else if (ingresoCol >= 0 && row[ingresoCol]) {
-        amount = row[ingresoCol];
+      } else if (ingreso != null && Math.abs(ingreso) > 0) {
+        amount = ingreso;
         type = "Ingreso";
       }
     }
     return { date, desc, amount, type };
   });
+
+  /** Column indices that carry a role, so the raw table can highlight them. */
+  $: mappedColumns = new Set([dateCol, ...descCols, signedCol, egresoCol, ingresoCol].filter((c) => c >= 0));
 </script>
 
 <div class="space-y-4">
@@ -112,8 +133,10 @@
       <thead>
         <tr class="text-left text-brand-surface-2">
           {#each columns as col (col.index)}
-            <th class="p-2 align-bottom">
-              <div class="font-semibold text-white">{col.header || `Col. ${col.index + 1}`}</div>
+            <th class="p-2 align-bottom {mappedColumns.has(col.index) ? 'text-brand-cyan' : ''}">
+              <div class="font-semibold {mappedColumns.has(col.index) ? 'text-brand-cyan' : 'text-white'}">
+                {col.header || `Col. ${col.index + 1}`}
+              </div>
               <select class="input-field mt-1" bind:value={roles[col.index]}>
                 {#each ROLES as role}
                   <option value={role.value}>{role.label}</option>
@@ -127,7 +150,9 @@
         {#each preview as row}
           <tr class="border-t border-brand-surface-2">
             {#each row as cell, i}
-              <td class="p-2 text-brand-surface-2">{cell}</td>
+              <td class="p-2 {mappedColumns.has(i) ? 'text-brand-cyan' : 'text-brand-surface-2'}">
+                {cell}
+              </td>
             {/each}
           </tr>
         {/each}
@@ -151,7 +176,7 @@
           <tr class="border-t border-brand-surface-2">
             <td class="p-2">{r.date}</td>
             <td class="p-2">{r.desc}</td>
-            <td class="p-2 text-right">{r.amount}</td>
+            <td class="p-2 text-right">{r.amount == null ? '' : formatAmount(r.amount)}</td>
             <td class="p-2 {r.type === 'Egreso' ? 'text-brand-rose' : 'text-brand-cyan'}">{r.type}</td>
           </tr>
         {/each}

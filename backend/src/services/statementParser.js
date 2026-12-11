@@ -323,15 +323,23 @@ export async function extractGrid(buffer, format) {
 // ---------------------------------------------------------------------------
 
 const H = {
-  date: /fecha|date|\bfch\b/i,
-  desc: /descri|concepto|detalle|memo|glosa|movim|narrativ|observacion/i,
-  egreso: /debito|egreso|cargo|debe|retiro|salida|pagado/i,
-  ingreso: /credito|ingreso|abono|haber|deposito|entrada|cobrado/i,
-  amount: /importe|monto|amount|valor/i,
-  saldo: /saldo|balance/i,
+  date: /FECHA|DATE|\BFCH\b/,
+  desc: /DESCRI|CONCEPTO|DETALLE|MEMO|GLOSA|MOVIM|NARRATIV|OBSERVACION/,
+  egreso: /DEBITO|EGRESO|CARGO|DEBE|RETIRO|SALIDA|PAGADO/,
+  ingreso: /CREDITO|INGRESO|ABONO|HABER|DEPOSITO|ENTRADA|COBRADO/,
+  amount: /IMPORTE|MONTO|AMOUNT|VALOR/,
+  saldo: /SALDO|BALANCE/,
 };
 
-const matches = (cell, pattern) => pattern.test(String(cell ?? ''));
+// Bank headers are accented and often uppercase ("DÉBITOS", "DESCRIPCIÓN"), so
+// strip diacritics before matching; otherwise "DÉBITOS" never matches /DEBITO/.
+const normalizeHeader = (cell) =>
+  String(cell ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+
+const matches = (cell, pattern) => pattern.test(normalizeHeader(cell));
 
 const findHeaderRow = (grid) => {
   for (let i = 0; i < Math.min(grid.length, 30); i += 1) {
@@ -420,6 +428,10 @@ export function detectMapping(grid) {
     mapping.amount = { mode: 'split', egreso: egresoCol, ingreso: ingresoCol };
   } else if (amountCol !== -1) {
     mapping.amount = { mode: 'signed', column: amountCol };
+  } else if (egresoCol !== -1 || ingresoCol !== -1) {
+    // Only one side of the debit/credit pair exists: treat it as a signed
+    // column (the missing side would otherwise always be empty).
+    mapping.amount = { mode: 'signed', column: egresoCol !== -1 ? egresoCol : ingresoCol };
   } else {
     return detectByContent(grid);
   }
