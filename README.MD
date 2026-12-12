@@ -148,6 +148,28 @@ origen detrás del proxy, sin CORS).
 > `ORIGIN` es obligatoria en producción: sin ella SvelteKit asume
 > `https://<host>` y el chequeo CSRF rechaza los uploads de statements.
 
+##### `ORIGIN` con DNS real
+
+`ORIGIN` debe coincidir **exactamente** con la URL del navegador (esquema +
+host + puerto). SvelteKit bloquea con `403 Cross-site POST form submissions are
+forbidden` cualquier POST `multipart/form-data` (el upload del extracto
+bancario) cuyo header `Origin` difiera de ese valor.
+
+| Entorno | `ORIGIN` |
+|---|---|
+| Producción con DNS | `https://budgetblade.example.com` |
+| Producción con subdominio de API | `https://budget.daemon-lab.duckdns.org` |
+| Desarrollo local (stack prod) | `http://localhost:8081` |
+| Desarrollo local (stack dev, Vite) | `http://localhost:5173` |
+
+En desarrollo, `localhost` y `127.0.0.1` son origins distintos: ambos están
+aceptados por `csrf.trustedOrigins` en `frontend/svelte.config.js`, así que el
+upload funciona con cualquiera de las dos formas de escribir la URL.
+
+En producción **no** agregues `localhost` ni `127.0.0.1` a `trustedOrigins`:
+`ORIGIN` con el dominio real es lo que corresponde, y el proxy inverso debe
+reenviar `Host` y `X-Forwarded-Proto` (ver `deploy/nginx.conf`).
+
 Para publicar las imágenes en un registry en lugar de construirlas localmente:
 
 ```bash
