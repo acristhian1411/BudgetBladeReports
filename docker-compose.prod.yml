@@ -1,7 +1,7 @@
 # Production stack. The reverse proxy (Traefik, nginx, ...) lives on the host
 # and forwards to the containers over loopback only:
 #
-#   /*  ->  frontend (127.0.0.1:3000)
+#   /*  ->  frontend (127.0.0.1:8081)
 #
 # The frontend proxies /api/* to the backend itself, over the internal Docker
 # network (see frontend/src/hooks.server.js), so the browser always talks to a
@@ -33,7 +33,9 @@ services:
       retries: 10
       start_period: 10s
     networks:
-      - internal
+      internal:
+        aliases:
+          - budgetblade-postgres
 
   backend:
     build:
@@ -52,7 +54,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3000"
-      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-budgetblade}
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@budgetblade-postgres:5432/${POSTGRES_DB:-budgetblade}
       AUTH_BASE_URL: ${AUTH_BASE_URL:?set AUTH_BASE_URL in .env}
       AUTH_TOKEN_URL: ${AUTH_TOKEN_URL:?set AUTH_TOKEN_URL in .env}
       AUTH_USERINFO_URL: ${AUTH_USERINFO_URL:?set AUTH_USERINFO_URL in .env}
@@ -75,6 +77,7 @@ services:
       - "127.0.0.1:${BACKEND_PROXY_PORT:-3001}:3000"
     networks:
       - internal
+      - auth
 
   frontend:
     build:
@@ -113,7 +116,7 @@ services:
       BODY_SIZE_LIMIT: ${BODY_SIZE_LIMIT:-67108864}
     # Bound to loopback: only the host's proxy can reach it.
     ports:
-      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+      - "127.0.0.1:${FRONTEND_PORT:-8081}:3000"
     networks:
       - internal
 
@@ -123,3 +126,6 @@ volumes:
 networks:
   internal:
     driver: bridge
+  auth:
+    external: true
+    name: auth_auth_network

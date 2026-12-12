@@ -118,6 +118,14 @@ multi-stage, corre como usuario sin privilegios, publica la API y la base de
 datos sólo en `127.0.0.1`, y deja el TLS a cargo del proxy inverso (Traefik,
 nginx, etc.) en el host.
 
+El frontend se publica por defecto en `127.0.0.1:8081` (el puerto `3000`
+permanece interno al contenedor). Si cambiás `FRONTEND_PORT`, actualizá también
+el upstream de frontend en la configuración del proxy inverso.
+
+El backend necesita la red Docker externa `auth_auth_network` para resolver
+`auth_nginx` y comunicarse con el servicio de autenticación. Esa red debe existir
+antes de iniciar el stack de producción.
+
 ```bash
 cp .env.example .env      # completá las variables obligatorias
 docker compose -f docker-compose.prod.yml up -d --build

@@ -13,14 +13,17 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 DEV_COMPOSE  := docker compose
-PROD_COMPOSE := docker compose -f docker-compose.prod.yml
 
 BACKEND  := backend
 FRONTEND := frontend
 
 # Host vars overridable: `make prod FRONTEND_PORT=8080`
-FRONTEND_PORT ?= 3000
+FRONTEND_PORT ?= 8081
 BACKEND_PROXY_PORT ?= 3001
+
+# Pass Make variables through the shell so they take precedence over Compose's
+# .env/default values and `make prod FRONTEND_PORT=...` works as documented.
+PROD_COMPOSE := FRONTEND_PORT=$(FRONTEND_PORT) BACKEND_PROXY_PORT=$(BACKEND_PROXY_PORT) docker compose -f docker-compose.prod.yml
 
 # Test database. Inside the container `localhost` is the container itself, so
 # the host's Postgres is reached through `host.docker.internal` (mapped by the
