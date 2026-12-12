@@ -6,9 +6,17 @@ import { SYNC_TABLES } from './tables.js';
  * Runs on backend startup
  */
 
+// Arbitrary but stable key for the advisory lock that serializes migrations.
+const MIGRATION_LOCK_ID = 811223344;
+
 export const migrateDatabase = async (pool) => {
   const client = await pool.connect();
   try {
+    // With several backend replicas starting at once, the DDL below would run
+    // concurrently on the same schema. A session-level advisory lock makes one
+    // replica wait for the other to finish.
+    await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
+
     await client.query(`
       -- Users table
       CREATE TABLE IF NOT EXISTS users (
@@ -349,6 +357,7 @@ export const migrateDatabase = async (pool) => {
     console.error('✗ Database migration failed:', error.message);
     throw error;
   } finally {
+    // Releasing the client ends the session, which drops the advisory lock.
     client.release();
   }
 };

@@ -88,6 +88,48 @@ const json = (method, path, body) =>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
+// Bank statements print accented, uppercase headers ("DÉBITOS", "CRÉDITOS").
+const ACCENTED_CSV =
+  'FECHA;SALDO RESUMEN;DESCRIPCIÓN ANTERIOR;REFERENCIA;DÉBITOS;CRÉDITOS\n' +
+  '02/11/26;Compra Negocio;LA SIRENITA;5827386050;481,800;;3.528.655\n' +
+  '03/11/26;Transf. SPI VICTOR;FRANCISCO OJEDA;FRA 31;;25.000;3.400.655\n';
+
+const uploadCsv = (content) => {
+  const formData = new FormData();
+  formData.append('file', new Blob([content], { type: 'text/csv' }), 'extracto.csv');
+  formData.append('till_id', String(tillId));
+  return fetch(`${baseUrl}/api/statement/parse`, { method: 'POST', body: formData });
+};
+
+test('POST /parse detects accented debit/credit headers', async () => {
+  const res = await uploadCsv(ACCENTED_CSV);
+  assert.equal(res.status, 201);
+  const body = await res.json();
+  assert.equal(body.needs_mapping, true);
+  assert.deepEqual(body.detected.amount, { mode: 'split', egreso: 4, ingreso: 5 });
+  assert.deepEqual(body.detected.description, { columns: [2] });
+});
+
+test('POST /imports/:id/map stages split egresos and ingresos from accented headers', async () => {
+  const imp = (await uploadCsv(ACCENTED_CSV).then((r) => r.json()));
+  const res = await json('POST', `/imports/${imp.import_id}/map`, {
+    mapping: {
+      header_row: 0,
+      date: { column: 0, format: 'DD/MM/YYYY' },
+      description: { columns: [2] },
+      amount: { mode: 'split', egreso: 4, ingreso: 5 },
+    },
+    save_template: false,
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.rows.length, 2);
+  assert.equal(body.rows[0].type, 'egreso');
+  assert.equal(body.rows[0].amount, 481800);
+  assert.equal(body.rows[1].type, 'ingreso');
+  assert.equal(body.rows[1].amount, 25000);
+});
+
 test('POST /parse proposes a mapping when the till has no template', async () => {
   const res = await upload(CSV);
   assert.equal(res.status, 201);

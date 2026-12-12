@@ -1,8 +1,23 @@
 import { authStore } from './stores.js';
 
-const API_BASE = import.meta.env.DEV
-  ? '/api'
-  : `${(import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/$/, '')}/api`;
+/**
+ * API base URL.
+ *
+ * - Development: relative `/api`, forwarded by the Vite proxy.
+ * - Production: relative `/api` too, forwarded by the SvelteKit server to the
+ *   backend container (see `src/hooks.server.js`). The browser therefore always
+ *   talks to a single origin and no CORS handling is needed.
+ *
+ * `PUBLIC_API_URL` (a runtime env var) overrides the base when the API lives
+ * on another origin; the root layout injects it as `window.__API_BASE__` so
+ * the image does not have to be rebuilt per domain.
+ */
+const resolveApiBase = () => {
+  if (import.meta.env.DEV) return '/api';
+  const runtime = typeof window !== 'undefined' ? window.__API_BASE__ : null;
+  const base = runtime || import.meta.env.VITE_API_URL || '';
+  return `${String(base).replace(/\/$/, '')}/api`;
+};
 
 let currentToken = null;
 
@@ -23,7 +38,7 @@ async function fetchWithAuth(url, options = {}) {
     headers.Authorization = `Bearer ${currentToken}`;
   }
 
-  const response = await fetch(`${API_BASE}${url}`, {
+  const response = await fetch(`${resolveApiBase()}${url}`, {
     ...options,
     headers,
   });
@@ -100,7 +115,7 @@ export async function apiPostMultipart(path, formData) {
     headers.Authorization = `Bearer ${currentToken}`;
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetch(`${resolveApiBase()}${path}`, {
     method: 'POST',
     headers,
     body: formData,
@@ -125,7 +140,7 @@ export async function apiPostMultipart(path, formData) {
  * Auth API: Login with email and password
  */
 export async function login(email, password) {
-  const response = await fetch(`${API_BASE}/auth/login`, {
+  const response = await fetch(`${resolveApiBase()}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),

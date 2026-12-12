@@ -8,3 +8,4 @@ build.log
 .svelte-kit.root-owned
 build.root-owned
 build
+backups

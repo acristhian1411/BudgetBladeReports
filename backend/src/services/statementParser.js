@@ -323,15 +323,28 @@ export async function extractGrid(buffer, format) {
 // ---------------------------------------------------------------------------
 
 const H = {
-  date: /fecha|date|\bfch\b/i,
-  desc: /descri|concepto|detalle|memo|glosa|movim|narrativ|observacion/i,
-  egreso: /debito|egreso|cargo|debe|retiro|salida|pagado/i,
-  ingreso: /credito|ingreso|abono|haber|deposito|entrada|cobrado/i,
-  amount: /importe|monto|amount|valor/i,
-  saldo: /saldo|balance/i,
+  date: /FECHA|DATE|\BFCH\b/,
+  desc: /DESCRI|CONCEPTO|DETALLE|MEMO|GLOSA|MOVIM|NARRATIV|OBSERVACION/,
+  egreso: /DEBITO|EGRESO|CARGO|DEBE|RETIRO|SALIDA|PAGADO/,
+  ingreso: /CREDITO|INGRESO|ABONO|HABER|DEPOSITO|ENTRADA|COBRADO/,
+  amount: /IMPORTE|MONTO|AMOUNT|VALOR/,
+  saldo: /SALDO|BALANCE/,
 };
 
-const matches = (cell, pattern) => pattern.test(String(cell ?? ''));
+// Strong description labels. They are unambiguous, unlike the generic
+// "MOVIM" family: some banks name the *date* column "Fecha movim.", and
+// matching it as a description would import a date as the description.
+const H_DESC_STRONG = /DESCRI|CONCEPTO|DETALLE|GLOSA|NARRATIV|OBSERVACION/;
+
+// Bank headers are accented and often uppercase ("DÉBITOS", "DESCRIPCIÓN"), so
+// strip diacritics before matching; otherwise "DÉBITOS" never matches /DEBITO/.
+const normalizeHeader = (cell) =>
+  String(cell ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+
+const matches = (cell, pattern) => pattern.test(normalizeHeader(cell));
 
 const findHeaderRow = (grid) => {
   for (let i = 0; i < Math.min(grid.length, 30); i += 1) {
@@ -394,6 +407,37 @@ const detectByContent = (grid) => {
   return mapping;
 };
 
+/**
+ * Picks the date column. When several columns are dates ("Fecha modulo" and
+ * "Fecha movim."), prefer the one whose label mentions the movement
+ * ("movim."), which is the date the transaction actually happened on.
+ */
+const pickDateColumn = (headers) => {
+  const dateIndexes = headers
+    .map((c, i) => (matches(c, H.date) ? i : -1))
+    .filter((i) => i !== -1);
+  if (dateIndexes.length <= 1) return dateIndexes[0] ?? -1;
+
+  const movement = dateIndexes.find((i) => /MOVIM/.test(normalizeHeader(headers[i])));
+  return movement ?? dateIndexes[0];
+};
+
+/**
+ * Picks the description column. A strong label wins over a generic one, and a
+ * column that is already a date is never used as the description (some banks
+ * label a date column "Fecha movim.").
+ */
+const pickDescriptionColumn = (headers) => {
+  const isDate = (c) => matches(c, H.date);
+  const candidates = headers
+    .map((c, i) => (matches(c, H.desc) && !isDate(c) ? i : -1))
+    .filter((i) => i !== -1);
+  if (candidates.length === 0) return -1;
+
+  const strong = candidates.find((i) => matches(headers[i], H_DESC_STRONG));
+  return strong ?? candidates[0];
+};
+
 /** Returns a best-effort mapping proposal for a grid (or null). */
 export function detectMapping(grid) {
   if (!grid.length) return null;
@@ -401,8 +445,8 @@ export function detectMapping(grid) {
   if (headerRow === -1) return detectByContent(grid);
 
   const headers = grid[headerRow];
-  const dateCol = firstIndex(headers, H.date);
-  const descCol = firstIndex(headers, H.desc);
+  const dateCol = pickDateColumn(headers);
+  const descCol = pickDescriptionColumn(headers);
   const egresoCol = firstIndex(headers, H.egreso);
   const ingresoCol = firstIndex(headers, H.ingreso);
   const amountCol = firstIndex(headers, H.amount);
@@ -420,6 +464,10 @@ export function detectMapping(grid) {
     mapping.amount = { mode: 'split', egreso: egresoCol, ingreso: ingresoCol };
   } else if (amountCol !== -1) {
     mapping.amount = { mode: 'signed', column: amountCol };
+  } else if (egresoCol !== -1 || ingresoCol !== -1) {
+    // Only one side of the debit/credit pair exists: treat it as a signed
+    // column (the missing side would otherwise always be empty).
+    mapping.amount = { mode: 'signed', column: egresoCol !== -1 ? egresoCol : ingresoCol };
   } else {
     return detectByContent(grid);
   }
